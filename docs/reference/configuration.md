@@ -42,6 +42,8 @@ house_rules: |
 |---|---|---|
 | `model` | `qwen2.5-coder:14b` | env `ANSREVIEW_MODEL`, `-m` |
 | `ollama_host` | `http://localhost:11434` | env `OLLAMA_HOST`, `--host`; **ignored in a repo config** |
+| `ollama_servers` | – | Named Ollama servers to choose from, e.g. `{amd: http://10.0.3.206:11434, nvidia: http://10.0.3.177:11434}`; env `OLLAMA_SERVERS`; **ignored in a repo config**. See [Choosing the AI server](#choosing-the-ai-server) |
+| `ollama_server` | – | Which of them to use (wins over `ollama_host`); env `OLLAMA_SERVER`, `--server`; the web UI can switch it |
 | `api_key` | – | Bearer token if Ollama sits behind an auth proxy; ignored in a repo config |
 | `num_ctx` | `16384` | Context window per request |
 | `workers` | `1` | Parallel requests; keep it at or below the server's `OLLAMA_NUM_PARALLEL` (queued requests count against `timeout`) |
@@ -97,6 +99,8 @@ repo config. See [GitLab merge requests](../usage/merge-requests.md#settings).
 | Variable | Key |
 |---|---|
 | `OLLAMA_HOST`, `ANSREVIEW_OLLAMA_HOST` | `ollama_host` |
+| `OLLAMA_SERVERS`, `ANSREVIEW_OLLAMA_SERVERS` | `ollama_servers`, as `name=url,name=url` |
+| `OLLAMA_SERVER`, `ANSREVIEW_OLLAMA_SERVER` | `ollama_server` |
 | `ANSREVIEW_MODEL` | `model` |
 | `ANSREVIEW_API_KEY` | `api_key` |
 | `ANSREVIEW_LANGUAGE` | `language` |
@@ -122,9 +126,36 @@ Other variables:
 | `GITLAB_TOKEN` | GitLab token, or the variable named in `gitlab_token_env` |
 | `REQUESTS_CA_BUNDLE`, `GIT_SSL_CAINFO` | Internal CA for GitLab |
 
+## Choosing the AI server
+
+With more than one Ollama box (say one with AMD and one with NVIDIA GPUs), name them once and
+pick one per run:
+
+```yaml
+# ~/.ansreview.yml
+ollama_servers:
+  amd: http://10.0.3.206:11434      # 2x Radeon Pro V620
+  nvidia: http://10.0.3.177:11434   # RTX 3080 + RTX 4000
+ollama_server: amd                  # the default
+```
+
+or in the environment (container, systemd):
+
+```bash
+OLLAMA_SERVERS=amd=http://10.0.3.206:11434,nvidia=http://10.0.3.177:11434
+OLLAMA_SERVER=amd
+```
+
+- CLI: `ansreview scan --server nvidia` (also `fix`, `doctor`, `watch-mrs`).
+- Web UI: the server pill in the top bar lists every server with a green/red dot. Pick one and
+  every new scan and fix (and merge-request scan) runs there; the choice is kept across
+  restarts and **Use default** goes back to `ollama_server`. The model list follows the
+  server you picked, so pull the model on both boxes or pick one that is there.
+- The browser can only choose from these names; it can never enter a URL.
+
 ## Repo configs are not trusted
 
-A repo config cannot change `ollama_host`, `api_key` or the `gitlab_*` keys
+A repo config cannot change `ollama_host`, `ollama_servers`, `ollama_server`, `api_key` or the `gitlab_*` keys
 unless you set `ANSREVIEW_TRUST_REPO_CONFIG=1`. That way, a repo you cloned
 cannot send your code to someone else's server.
 
