@@ -9,17 +9,21 @@ Design notes
 * Locked down by default: binds to 127.0.0.1, every API call needs the access token,
   POSTs need a custom header (no cross-site form posts), only repositories under the
   configured --root folders are reachable, and the Ollama host can never be set from the
-  browser — it comes from ~/.ansreview.yml, the environment or the server's own flags. The
-  browser can only pick one of the named servers configured there (ollama_servers).
+  browser — it comes from ~/.ansreview.yml, the environment or the server's own flags.
 """
 
 from __future__ import annotations
 
+from collections import deque
+from dataclasses import dataclass, field
 import hmac
+from http import cookies
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import ipaddress
 import itertools
 import json
 import os
+from pathlib import Path
 import re
 import secrets
 import signal
@@ -27,11 +31,6 @@ import subprocess
 import sys
 import threading
 import time
-from collections import deque
-from dataclasses import dataclass, field
-from http import cookies
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from .. import __version__

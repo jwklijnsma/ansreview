@@ -2,14 +2,14 @@
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field, fields
+import os
 from pathlib import Path
 
 import yaml
 
-from . import servers as _servers
 from .models import Severity
+from . import servers as _servers
 
 CONFIG_NAMES = (".ansreview.yml", ".ansreview.yaml")
 
