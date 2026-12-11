@@ -261,6 +261,27 @@ class WebApp:
         self._status_cache: tuple[float, dict] | None = None
 
     # ---- auth
+    # ---- SSO behind a reverse proxy (authentik forward auth in Traefik)
+    # A request counts as signed in when it comes from one of these proxy addresses and the
+    # proxy set the user header. Off unless ANSREVIEW_TRUSTED_PROXIES is set.
+    trusted_proxies: tuple = ()
+    sso_header: str = "X-authentik-username"
+    sso_url: str | None = None
+
+    def sso_user(self, peer: str, headers) -> str | None:
+        if not self.trusted_proxies or not self.sso_header:
+            return None
+        try:
+            ip = ipaddress.ip_address(peer)
+        except ValueError:
+            return None
+        if getattr(ip, "ipv4_mapped", None):
+            ip = ip.ipv4_mapped
+        if not any(ip in net for net in self.trusted_proxies):
+            return None
+        user = (headers.get(self.sso_header) or "").strip()
+        return user or None
+
     def check_token(self, candidate: str | None) -> bool:
         if self.token is None:
             return True
@@ -863,6 +884,11 @@ class Handler(BaseHTTPRequestHandler):
     def do_POST(self):
         self._dispatch("POST")
 
+    def _authed(self) -> bool:
+        if self.app.check_token(self._token()):
+            return True
+        return self.app.sso_user(self.client_address[0], self.headers) is not None
+
     def _dispatch(self, method: str):
         url = urlsplit(self.path)
         path = url.path
@@ -882,7 +908,9 @@ class Handler(BaseHTTPRequestHandler):
                 self._check_post()
             if path == "/api/login" and method == "POST":
                 return self._login()
-            if not self.app.check_token(self._token()):
+            if path == "/api/login-info" and method == "GET":
+                return self._json(200, {"sso_url": self.app.sso_url})
+            if not self._authed():
                 raise ApiError(401, "access token required")
             return self._api(method, path, qs)
         except ApiError as exc:
@@ -1031,6 +1059,17 @@ def default_upload_dir() -> Path:
     base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
     return Path(base) / "ansreview" / "uploads"
 
+def sso_settings_from_env(app) -> None:
+    """ANSREVIEW_TRUSTED_PROXIES (comma-separated IPs/CIDRs), ANSREVIEW_SSO_HEADER,
+    ANSREVIEW_SSO_URL (shown as "Sign in with SSO" on the token page)."""
+    nets = []
+    for part in os.environ.get("ANSREVIEW_TRUSTED_PROXIES", "").split(","):
+        if part.strip():
+            nets.append(ipaddress.ip_network(part.strip(), strict=False))
+    app.trusted_proxies = tuple(nets)
+    app.sso_header = os.environ.get("ANSREVIEW_SSO_HEADER", "X-authentik-username").strip()
+    app.sso_url = os.environ.get("ANSREVIEW_SSO_URL", "").strip() or None
+
 
 def serve(roots: list[Path], bind: str = "127.0.0.1", port: int = 8765,
           token: str | None = None, no_auth: bool = False, open_browser: bool = False,
@@ -1065,6 +1104,11 @@ def serve(roots: list[Path], bind: str = "127.0.0.1", port: int = 8765,
         app = WebApp(roots, None if no_auth else token, uploads=uploads, state_dir=state_dir)
     except ValueError as exc:
         print(f"error: {exc}", file=sys.stderr)
+        return 2
+    try:
+        sso_settings_from_env(app)
+    except ValueError as exc:
+        print(f"error: ANSREVIEW_TRUSTED_PROXIES: {exc}", file=sys.stderr)
         return 2
     try:
         srv = make_server(app, bind, port, verbose)
